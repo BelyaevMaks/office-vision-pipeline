@@ -1,0 +1,1 @@
+"""Office Vision — face recognition package."""

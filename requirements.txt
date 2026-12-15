@@ -1,0 +1,16 @@
+# Core CV
+opencv-python>=4.8
+ultralytics>=8.0
+numpy>=1.24,<2.5
+lapx>=0.9
+
+# Face recognition
+insightface>=1.0
+faiss-cpu>=1.7
+onnxruntime>=1.16
+
+# Notifications (curl-based, no Python library needed)
+
+# Utils
+python-dotenv>=1.0
+structlog>=23.0

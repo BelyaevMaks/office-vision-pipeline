@@ -1,0 +1,67 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+.venv/
+venv/
+
+# Models (large binaries)
+models/*.pt
+models/*.onnx
+models/*.weights
+models/*.hef
+
+# Insightface cache
+*.insightface/
+
+# Generated data
+data/faces.db
+data/faiss.index
+data/face_db/
+data/snapshots/
+data/clips/
+data/review/
+data/raw/
+data/recordings/
+data/calibrate_*.jpg
+data/s*_frame*.jpg
+data/door_config.json
+data/debug_*.jpg
+data/*_annotated.*
+data/*_door.jpg
+data/day_*.jpg
+data/night_*.jpg
+
+# pi-crew runtime state
+.crew/state/
+.crew/audit/
+.crew/artifacts/
+
+# Video files (test data)
+*.mp4
+
+# Test artifacts
+tests/test_data/
+tests/__pycache__/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+nul
+
+/.crew/
+/.crew
+!.crew/artifacts/
+!.crew/graphs/
+!.crew/artifacts/.gitkeep
+!.crew/graphs/.gitkeepdata/events.sqlite
+data/*.sqlite
+data/face_db/*.sqlite
+
+!.crew/graphs/.gitkeep
