@@ -80,18 +80,27 @@ class FaceDB:
         return self.index.ntotal
 
     def add(self, name: str, embedding: np.ndarray, photo_path: str = "") -> int:
-        """Add face to database. Returns person_id."""
+        """Add face to database atomically across SQLite and FAISS. Returns person_id."""
+        vec = _norm(embedding).reshape(1, -1)
+        if vec.shape != (1, cfg.FACE_EMBED_DIM):
+            raise ValueError(
+                f"Expected embedding shape (1, {cfg.FACE_EMBED_DIM}), got {vec.shape}"
+            )
+
         cur = self.conn.execute(
             "INSERT INTO faces (name, photo_path) VALUES (?, ?)",
             (name, photo_path),
         )
         person_id = int(cur.lastrowid)
-        self.conn.commit()
-
-        vec = _norm(embedding).reshape(1, -1)
         ids = np.array([person_id], dtype=np.int64)
-        self.index.add_with_ids(vec, ids)
-        self._save_index()
+        try:
+            self.index.add_with_ids(vec, ids)
+            self._save_index()
+        except Exception:
+            self.conn.rollback()
+            self.index.remove_ids(ids)
+            raise
+        self.conn.commit()
         return person_id
 
     def search(

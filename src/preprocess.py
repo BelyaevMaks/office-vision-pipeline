@@ -63,10 +63,12 @@ def annotate_door(frame: np.ndarray):
 
     # Full door frame polygon if 4 points available
     if cfg.DOOR_FRAME is not None:
-        pts = [cfg.DOOR_FRAME["p1"], cfg.DOOR_FRAME["p2"],
-               cfg.DOOR_FRAME["p4"], cfg.DOOR_FRAME["p3"]]
+        pts = [
+            tuple(int(round(v)) for v in cfg.DOOR_FRAME[key])
+            for key in ("p1", "p2", "p4", "p3")
+        ]
         overlay = out.copy()
-        cv2.fillPoly(overlay, [np.array(pts)], (40, 40, 180))
+        cv2.fillPoly(overlay, [np.array(pts, dtype=np.int32)], (40, 40, 180))
         out = cv2.addWeighted(overlay, 0.12, out, 0.88, 0)
         # Door edges
         for i, j in [(0, 1), (1, 2), (2, 3), (3, 0)]:

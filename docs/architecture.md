@@ -33,7 +33,7 @@
                                   │    ┌─────────────────────┐
                                   │    │  Face Recognizer      │
                                   │    │  SCRFD → ArcFace      │
-                                  │    │  FAISS IndexFlatL2     │
+                                  │    │  FAISS IndexIDMap2    │
                                   │    │  → identity/Unknown    │
                                   │    └──────────┬────────────┘
                                   │               │
