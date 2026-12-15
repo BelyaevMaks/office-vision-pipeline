@@ -13,91 +13,40 @@ Mode 2: "Track lost while shrinking" — person was walking toward door (area de
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass
-from enum import Enum
 import os
 import time
 
 import numpy as np
 import src.config as cfg
+from src.crossing_geometry import (
+    CrossingEvent,
+    Direction,
+    _DIR_RU,
+    bbox_center_dist as _center_dist,
+    bbox_iou as _iou,
+)
 from src.detector import Detection
 
 _DBG = bool(os.environ.get("OV_DEBUG_DIR"))
+
 
 def _dbg(*a):
     if _DBG:
         print("  [DBG]", *a)
 
 
-def _iou(a: tuple, b: tuple) -> float:
-    """IoU between (x1,y1,x2,y2) tuples."""
-    ix1 = max(a[0], b[0])
-    iy1 = max(a[1], b[1])
-    ix2 = min(a[2], b[2])
-    iy2 = min(a[3], b[3])
-    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-    if inter == 0:
-        return 0.0
-    a_area = (a[2] - a[0]) * (a[3] - a[1])
-    b_area = (b[2] - b[0]) * (b[3] - b[1])
-    return inter / (a_area + b_area - inter)
+REASSOC_MAX_GAP = 2
+REASSOC_MAX_IOU = 0.15
 
+TREND_EXIT_MIN_SHRINK = 6
+TREND_EXIT_MIN_TRACKLEN = 8
+TREND_EXIT_AREA_RATIO = 0.65
 
-def _center_dist(a: tuple, b: tuple) -> float:
-    """Distance between bbox centers."""
-    acx = (a[0] + a[2]) / 2
-    acy = (a[1] + a[3]) / 2
-    bcx = (b[0] + b[2]) / 2
-    bcy = (b[1] + b[3]) / 2
-    return ((acx - bcx) ** 2 + (acy - bcy) ** 2) ** 0.5
-
-
-class Direction(Enum):
-    ENTRY = "ENTRY"   # ВХОД — person enters through door toward camera
-    EXIT = "EXIT"      # ВЫХОД — person leaves through door away from camera
-
-
-_DIR_RU = {Direction.ENTRY: "ВХОД", Direction.EXIT: "ВЫХОД"}
-
-# Minimum consecutive shrinking frames to confirm exit trajectory
-MIN_SHRINK_FRAMES = 3
-MIN_TRACK_AGE = 8  # track must exist ≥8 frames before track_lost EXIT is valid
-TRACK_LOST_ENABLED = False  # disable unreliable track_lost mode — too many false positives
-REASSOC_MAX_GAP = 2     # max frames between lost track and new track for reassociation
-REASSOC_MAX_IOU = 0.15   # min IoU overlap between last bbox of lost track and first bbox of new track
-
-# ── v12 is now production default (trend-EXIT + stricter reassoc) ──
-# A/B/C-tested 2026-07-28: v12 catches missed group EXITs with no regression.
-# v3 (pose-gate) was harmful (killed real ENTRYs) and is dropped.
-import os as _os
-APPROACH_V12 = True   # always on — proven improvement
-APPROACH_V3 = False   # disabled — harmful on small silhouettes
-
-# Approach 1: trend-EXIT confirmation — EXIT by shrinking-area trajectory +
-# track lost near door x-range, even if bbox never reached the at_door zone.
-# Catches group members lost ~1m before the door threshold.
-TREND_EXIT_MIN_SHRINK = 6   # consecutive shrinking frames required (6 separates 2people-trk3=8 from FP-trk12=5)
-TREND_EXIT_MIN_TRACKLEN = 8 # total track history length
-TREND_EXIT_AREA_RATIO = 0.65  # last area must be <65% of peak (clear departure)
-
-# Approach 2: stricter reassociation (was norm_dist=1.5 with no IoU check)
-REASSOC_MAX_NORMDIST = 0.55   # was 1.5 (too loose — merged neighbors)
-REASSOC_MIN_IOU = 0.15        # require real bbox overlap
-STATIC_MIN_MOVEMENT = 15  # px — if track center moves less than this over its lifetime, it's static
-EXIT_CONFIRM_FRAMES = 30  # max frames to wait for track disappearance to confirm EXIT (6s at 5fps)
-PENDING_EXIT_TIMEOUT = 20  # seconds — cancel pending EXIT if not confirmed within this time
-
-
-@dataclass
-class CrossingEvent:
-    track_id: int
-    direction: Direction
-    timestamp: float
-    cx: float
-    cy: float
-    frame_no: int
-    bbox_area: float
-    method: str = "line"
+REASSOC_MAX_NORMDIST = 0.55
+REASSOC_MIN_IOU = 0.15
+STATIC_MIN_MOVEMENT = 15
+EXIT_CONFIRM_FRAMES = 30
+PENDING_EXIT_TIMEOUT = 20
 
 
 class LineCrossingDetector:
@@ -604,11 +553,9 @@ class LineCrossingDetector:
             # Normalize by diagonal of lost bbox
             lost_diag = ((lost_bbox[2] - lost_bbox[0]) ** 2 + (lost_bbox[3] - lost_bbox[1]) ** 2) ** 0.5
             norm_dist = dist / max(lost_diag, 1)
-            # Approach 2: require IoU overlap (same person, not a neighbor)
-            if APPROACH_V12:
-                iou = _iou(lost_bbox, new_bbox)
-                if iou < REASSOC_MIN_IOU or norm_dist >= REASSOC_MAX_NORMDIST:
-                    continue
+            iou = _iou(lost_bbox, new_bbox)
+            if iou < REASSOC_MIN_IOU or norm_dist >= REASSOC_MAX_NORMDIST:
+                continue
             if norm_dist < best_score:
                 best_score = norm_dist
                 best_tid = lost_tid
@@ -714,11 +661,6 @@ class LineCrossingDetector:
             elif is_at:
                 direction = self._determine_direction(d.track_id, d)
                 method = "at_door"
-                # Approach 3 (v3): reject at_door ENTRY if body is in profile
-                # (= person walking past the door along the wall, not entering)
-                if APPROACH_V3 and direction == Direction.ENTRY and self._is_pass_by_pose(d):
-                    _dbg(f"POSE_GATE trk#{d.track_id} f={frame_no} ENTRY rejected (profile view = pass-by)")
-                    direction = None
                 _dbg(f"  is_at fallback trk#{d.track_id} direction={direction} crossed={self.crossed.get(d.track_id, set())}")
             else:
                 direction = None
@@ -781,67 +723,36 @@ class LineCrossingDetector:
                     if tid in self.crossed:
                         self.crossed[tid].discard(Direction.EXIT)
 
-        # ── Approach 1: trend-EXIT confirmation (v12) ──
-        # A track lost with a strong shrinking trajectory near the door
-        # x-range confirms an EXIT even if its bbox never reached the
-        # exact at_door threshold (catches group members lost ~1m short).
-        if APPROACH_V12:
-            for tid in lost_ids:
-                if Direction.EXIT in self.crossed.get(tid, set()):
-                    continue
-                if tid in self.pending_exits:
-                    continue  # handled above
-                last = self.last_bbox.get(tid)
-                if last is None:
-                    continue
-                lcx = (last[0] + last[2]) / 2
-                # must be near door horizontally (generous margin: person may
-                # have stepped slightly past before track lost)
-                margin = self.door_width * 0.4
-                if not (self.door_x_min - margin <= lcx <= self.door_x_max + margin):
-                    continue
-                areas = list(self.area_hist.get(tid, []))
-                if len(areas) < TREND_EXIT_MIN_TRACKLEN:
-                    continue
-                shrink = self._consecutive_shrinking(tid)
-                peak = max(areas)
-                last_a = areas[-1]
-                track_age = frame_no - self.track_start.get(tid, frame_no)
-                if (shrink >= TREND_EXIT_MIN_SHRINK
-                        and last_a < peak * TREND_EXIT_AREA_RATIO
-                        and track_age >= MIN_TRACK_AGE):
-                    self._emit(events, Detection(track_id=tid, x1=last[0], y1=last[1],
-                        x2=last[2], y2=last[3], conf=0.0), frame_no,
-                        Direction.EXIT, "trend_confirmed")
-                    self.crossed.setdefault(tid, set()).add(Direction.EXIT)
-                    print(f"  [TrendEXIT] Confirmed: trk=#{tid} f={frame_no} "
-                          f"shrink={shrink}f area {peak:.0f}→{last_a:.0f} "
-                          f"({last_a/peak*100:.0f}% of peak)")
-
-        # ── Mode 2: Track lost while shrinking → EXIT (disabled by default) ──
-        if TRACK_LOST_ENABLED:
-            for tid in lost_ids:
-                if Direction.EXIT in self.crossed.get(tid, set()):
-                    continue
-                fcx = self.first_cx.get(tid)
-                fcy = self.first_cy.get(tid)
-                last = self.last_bbox.get(tid)
-                if fcx is not None and last is not None:
-                    lcx = (last[0] + last[2]) / 2
-                    lcy = (last[1] + last[3]) / 2
-                    displacement = ((lcx - fcx) ** 2 + (lcy - fcy) ** 2) ** 0.5
-                    track_age = frame_no - self.track_start.get(tid, frame_no)
-                    if track_age >= 5 and displacement < STATIC_MIN_MOVEMENT:
-                        continue
-                if last is not None and not self._bbox_near_door(last):
-                    continue
-                shrink = self._consecutive_shrinking(tid)
-                track_len = len(self.area_hist.get(tid, []))
-                track_age = frame_no - self.track_start.get(tid, frame_no)
-                if (shrink >= MIN_SHRINK_FRAMES
-                        and track_len >= MIN_SHRINK_FRAMES + 2
-                        and track_age >= MIN_TRACK_AGE):
-                    self._emit_lost(events, tid, frame_no)
+        # Trend-EXIT confirmation for tracks lost while shrinking near doorway
+        for tid in lost_ids:
+            if Direction.EXIT in self.crossed.get(tid, set()):
+                continue
+            if tid in self.pending_exits:
+                continue
+            last = self.last_bbox.get(tid)
+            if last is None:
+                continue
+            lcx = (last[0] + last[2]) / 2
+            margin = self.door_width * 0.4
+            if not (self.door_x_min - margin <= lcx <= self.door_x_max + margin):
+                continue
+            areas = list(self.area_hist.get(tid, []))
+            if len(areas) < TREND_EXIT_MIN_TRACKLEN:
+                continue
+            shrink = self._consecutive_shrinking(tid)
+            peak = max(areas)
+            last_a = areas[-1]
+            track_age = frame_no - self.track_start.get(tid, frame_no)
+            if (shrink >= TREND_EXIT_MIN_SHRINK
+                    and last_a < peak * TREND_EXIT_AREA_RATIO
+                    and track_age >= 8):
+                self._emit(events, Detection(track_id=tid, x1=last[0], y1=last[1],
+                    x2=last[2], y2=last[3], conf=0.0), frame_no,
+                    Direction.EXIT, "trend_confirmed")
+                self.crossed.setdefault(tid, set()).add(Direction.EXIT)
+                print(f"  [TrendEXIT] Confirmed: trk=#{tid} f={frame_no} "
+                      f"shrink={shrink}f area {peak:.0f}->{last_a:.0f} "
+                      f"({last_a/peak*100:.0f}% of peak)")
 
         # Save lost tracks for reassociation (before cleanup)
         for tid in self.prev_ids - current_ids:

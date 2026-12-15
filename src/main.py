@@ -18,6 +18,7 @@ import src.config as cfg
 from src.detector import PersonTracker
 from src.line_crossing import LineCrossingDetector, CrossingEvent, _DIR_RU
 from src.preprocess import is_grayscale, apply_clahe, annotate_bboxes, annotate_door
+from src.stream_reader import is_stream_url, open_capture_with_retry, read_latest_frame
 from src.telegram_bot import TelegramBot
 from src.event_logger import EventLogger
 from src.recognition.unknown_collector import UnknownCollector
@@ -41,7 +42,7 @@ signal.signal(signal.SIGTERM, _signal_handler)
 
 
 def _is_stream(source: str) -> bool:
-    return source.startswith("rtsp://") or source.startswith("http://") or source.startswith("https://")
+    return is_stream_url(source)
 
 
 def _try_recognize(frame, person_bbox, is_gray) -> tuple[str, dict | None]:
@@ -81,26 +82,14 @@ def process_video(source: str, save_snapshots: bool = True,
     # Retry with backoff on initial open failure (camera/network blip) so the
     # service survives transient RTSP outages instead of hitting systemd
     # start-limit-hit and dying forever.
-    cap = None
-    max_attempts = 30 if is_rtsp else 1
-    for attempt in range(1, max_attempts + 1):
-        if is_rtsp:
-            cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        else:
-            cap = cv2.VideoCapture(source)
-        if cap.isOpened():
-            break
-        cap.release()
-        if is_rtsp:
-            wait = min(60, 5 * attempt)
-            print(f"Cannot open: {source} (attempt {attempt}/{max_attempts}); retry in {wait}s")
-            for _ in range(wait):
-                if _shutdown:
-                    return []
-                time.sleep(1)
+    cap = open_capture_with_retry(
+        source,
+        is_rtsp=is_rtsp,
+        should_stop=lambda: _shutdown,
+        max_attempts=30,
+    )
     if not cap or not cap.isOpened():
-        print(f"Cannot open: {source} after {max_attempts} attempts; giving up")
+        print(f"Cannot open: {source}; giving up")
         return []
 
     # FPS
@@ -203,23 +192,7 @@ def process_video(source: str, save_snapshots: bool = True,
     last_read_time = time.time()
     try:
         while not _shutdown:
-            # ── Read frame ──
-            if is_rtsp:
-                drained = 0
-                while True:
-                    ok_test = cap.grab()
-                    if not ok_test:
-                        break
-                    drained += 1
-                    t_peek = time.time()
-                    ok_peek = cap.grab()
-                    if not ok_peek:
-                        break
-                    if time.time() - t_peek > 0.005:
-                        break
-                ok, frame = cap.retrieve()
-            else:
-                ok, frame = cap.read()
+            ok, frame = read_latest_frame(cap, is_rtsp=is_rtsp)
 
             if not ok:
                 if is_rtsp:
