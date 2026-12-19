@@ -59,10 +59,12 @@ office-vision-pipeline/
 ├── src/
 │   ├── main.py                      # Main pipeline, RTSP watchdog & CLI
 │   ├── config.py                    # Configuration & 4-point door geometry
+│   ├── crossing_geometry.py         # Crossing direction, event model & bbox IoU helpers
 │   ├── detector.py                  # YOLOv11 + ByteTrack wrapper with ROI mapping
 │   ├── line_crossing.py             # Door crossing state machine & reassociation
 │   ├── preprocess.py                # Grayscale detection, CLAHE & frame annotations
-│   ├── telegram_bot.py              # Async/curl Telegram photo & clip sender
+│   ├── stream_reader.py             # RTSP/video capture, backoff retry & frame drain
+│   ├── telegram_bot.py              # httpx Telegram photo & clip sender
 │   ├── event_logger.py              # SQLite event logging
 │   └── recognition/
 │       ├── face_db.py               # FAISS IndexIDMap2 + SQLite metadata store
@@ -71,6 +73,6 @@ office-vision-pipeline/
 ├── tools/
 │   ├── calibrate_door.py            # 4-point interactive door calibration
 │   └── benchmark_pipeline.py        # Headless synthetic CPU benchmark
-├── tests/                           # Pytest suite (preprocess, crossing, FAISS)
+├── tests/                           # Pytest suite (preprocess, crossing, FAISS, Telegram/stream)
 └── docs/                            # Detailed architecture & configuration docs
 ```
